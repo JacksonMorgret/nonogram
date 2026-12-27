@@ -1,0 +1,298 @@
+// The puzzle grid: drawing, touch, zoom and keyboard. Knows nothing about levels or saving.
+"use strict";
+class Board {
+  constructor(canvas, stage, on) {
+    this.cv = canvas; this.stage = stage; this.on = on; this.ctx = canvas.getContext("2d");
+    this.tool = 1; this.zoom = 1; this.sx = this.sy = 0;
+    this.pointers = new Map(); this.stroke = null; this.cursor = null; this.focusLine = null;
+    this.targets = new Set(); this.wrong = new Set(); this.pop = 1; this.pal = {}; this.canZoom = true;
+    canvas.addEventListener("pointerdown", e => this.down(e));
+    canvas.addEventListener("pointermove", e => this.move(e));
+    for (const t of ["pointerup", "pointercancel"]) canvas.addEventListener(t, e => this.up(e, t));
+    canvas.addEventListener("pointerleave", () => { if (!this.stroke && this.hover) { this.hover = null; this.draw(); } });
+    canvas.addEventListener("contextmenu", e => e.preventDefault());
+    canvas.addEventListener("wheel", e => this.wheel(e), { passive: false });
+    canvas.addEventListener("keydown", e => this.key(e));
+    canvas.addEventListener("blur", () => { this.cursor = null; this.draw(); });
+    this.watch = new ResizeObserver(() => this.layout());
+    this.watch.observe(stage);
+  }
+
+  open(n, clues, cells) {
+    this.n = n; this.clues = clues; this.cells = cells; this.locked = false; this.pop = 1;
+    this.zoom = 1; this.sx = this.sy = 0; this.stroke = null; this.cursor = this.hover = null;
+    this.pointers.clear(); this.wrong.clear(); this.clearMarks(); this.refresh(); this.layout();
+  }
+  clearMarks() { this.focusLine = null; this.targets.clear(); }
+
+  // Work out which clue numbers are finished.
+  refresh() {
+    const { n, cells } = this;
+    this.state = [0, 1].map(axis => (axis ? this.clues.cols : this.clues.rows).map((clue, i) => {
+      const line = Engine.lineOf(cells, n, axis, i);
+      const match = String(Engine.clueOf(line)) === String(clue);   // right numbers in the right order, wherever they sit
+      return { match, full: match && !line.includes(0), done: Engine.doneClues(clue, line) };
+    }));
+  }
+
+  layout() {
+    if (!this.n) return;
+    const W = this.stage.clientWidth, H = this.stage.clientHeight;
+    if (!W || !H) return;
+    const { n, ctx } = this, rows = this.clues.rows, cols = this.clues.cols;
+    const deep = Math.max(1, ...cols.map(c => c.length));
+    let s = Math.min(W, H) / (n * 1.25), f;
+    for (let k = 0; k < 6; k++) {
+      f = Math.max(10.5, Math.min(20, s * .66));
+      ctx.font = this.font(f);
+      this.gap = f * .55;                              // clear space between numbers, so 1 13 2 never reads as 1132
+      this.gx = Math.ceil(Math.max(...rows.map(c => this.widths(c).reduce((a, b) => a + b, 0) + this.gap * Math.max(0, c.length - 1))) + f * 1.1 + 5);
+      this.lh = f * 1.16;
+      this.gy = Math.ceil(deep * this.lh + f * .7 + 5);
+      s = Math.min((W - this.gx - 2) / n, (H - this.gy - 2) / n, 56);
+    }
+    this.f = f; this.base = s; this.s = s * this.zoom;
+    this.vw = Math.min(n * this.s, W - this.gx - 2);
+    this.vh = Math.min(n * this.s, H - this.gy - 2);
+    this.clampScroll();
+    const w = this.gx + this.vw + 2, h = this.gy + this.vh + 2, r = window.devicePixelRatio || 1;
+    this.cv.width = Math.round(w * r); this.cv.height = Math.round(h * r);
+    this.cv.style.width = w + "px"; this.cv.style.height = h + "px";
+    this.r = r; this.on.zoom(this.zoom);
+    this.draw();
+  }
+  font(f, w = 600) { return `${w} ${f}px Figtree, system-ui, sans-serif`; }
+  widths(clue) { return (clue.length ? clue : [0]).map(v => this.ctx.measureText(v).width); }
+  clampScroll() {
+    const full = this.n * this.s;
+    this.sx = Math.max(0, Math.min(full - this.vw, this.sx));
+    this.sy = Math.max(0, Math.min(full - this.vh, this.sy));
+  }
+  setZoom(z, cx = this.vw / 2, cy = this.vh / 2) {
+    z = Math.max(1, Math.min(2.6, z));
+    const gx = (this.sx + cx) / this.s, gy = (this.sy + cy) / this.s;
+    this.zoom = z; this.s = this.base * z;
+    this.sx = gx * this.s - cx; this.sy = gy * this.s - cy;
+    this.layout();
+  }
+
+  draw() {
+    if (!this.n || !this.r || !this.vw) return;
+    const { ctx, n, s, gx, gy, vw, vh, pal, cells } = this;
+    ctx.setTransform(this.r, 0, 0, this.r, 0, 0);
+    ctx.clearRect(0, 0, gx + vw + 4, gy + vh + 4);
+    const X = i => Math.round((gx + i * s - this.sx) * this.r) / this.r, Y = i => Math.round((gy + i * s - this.sy) * this.r) / this.r;
+    const at = this.stroke ? this.stroke.head : this.cursor || this.hover;
+    const won = this.locked === "won";
+
+    // clue strips
+    ctx.textBaseline = "middle";
+    const strip = (axis, i) => {
+      const clue = (axis ? this.clues.cols : this.clues.rows)[i], st = this.state[axis][i];
+      const hot = at && (axis ? at.c : at.r) === i, hinted = this.focusLine && this.focusLine.axis === axis && this.focusLine.i === i;
+      const a = axis ? X(i) : Y(i), pad = Math.min(2, s * .06);
+      ctx.beginPath();
+      if (axis) ctx.roundRect(a + pad, 1, s - pad * 2, gy - 5, Math.min(6, s / 4)); else ctx.roundRect(1, a + pad, gx - 5, s - pad * 2, Math.min(6, s / 4));
+      ctx.fillStyle = hinted || hot ? pal.hot : st.full ? pal.page : pal.pill;
+      ctx.fill();
+      ctx.lineWidth = hinted ? 2 : 1; ctx.strokeStyle = hinted ? pal.accent : pal.edge; ctx.stroke();
+      const nums = clue.length ? clue : [0], w = this.widths(clue);
+      if (axis) {
+        ctx.textAlign = "center";
+        nums.forEach((v, j) => {
+          ctx.fillStyle = st.full || st.done[j] ? pal.spent : pal.clue;
+          ctx.fillText(v, a + s / 2, gy - 4 - this.f * .3 - this.lh * (nums.length - j - .5));
+        });
+      } else {
+        ctx.textAlign = "right";
+        let x = gx - 4 - this.f * .5;
+        for (let j = nums.length - 1; j >= 0; j--) {
+          ctx.fillStyle = st.full || st.done[j] ? pal.spent : pal.clue;
+          ctx.fillText(nums[j], x, a + s / 2 + .5);
+          x -= w[j] + this.gap;
+        }
+      }
+    };
+    if (!won) {
+      ctx.font = this.font(this.f);
+      ctx.save(); ctx.beginPath(); ctx.rect(gx, 0, vw + 2, gy); ctx.clip();
+      for (let i = 0; i < n; i++) strip(1, i);
+      ctx.restore();
+      ctx.save(); ctx.beginPath(); ctx.rect(0, gy, gx, vh + 2); ctx.clip();
+      for (let i = 0; i < n; i++) strip(0, i);
+      ctx.restore();
+    }
+
+    // grid
+    ctx.save(); ctx.beginPath(); ctx.rect(gx, gy, vw + 1, vh + 1); ctx.clip();
+    ctx.fillStyle = pal.cell; ctx.fillRect(gx, gy, vw, vh);
+    if (!won) {
+      const wash = (axis, i, col) => { ctx.fillStyle = col; axis ? ctx.fillRect(X(i), gy, s, vh) : ctx.fillRect(gx, Y(i), vw, s); };
+      if (this.focusLine) wash(this.focusLine.axis, this.focusLine.i, pal.wash);
+      if (at) { wash(0, at.r, pal.wash); wash(1, at.c, pal.wash); }
+    }
+    for (let i = 0; i < n * n; i++) {
+      const v = cells[i];
+      if (!v) continue;
+      const c = i % n, r = (i - c) / n, x = X(c), y = Y(r), w = X(c + 1) - x, h = Y(r + 1) - y;
+      const bad = this.wrong.has(i);
+      if (v === 1) {
+        ctx.fillStyle = bad ? pal.bad : pal.fill;
+        const k = won ? Math.max(0, Math.min(1, this.pop * 2.2 - (r + c) / (2 * n) * 1.2)) : 1;
+        if (k === 1) ctx.fillRect(x, y, w, h);
+        else ctx.fillRect(x + w * (1 - k) / 2, y + h * (1 - k) / 2, w * k, h * k);
+      } else if (!won) {
+        const p = s * .3;
+        ctx.strokeStyle = bad ? pal.bad : pal.cross; ctx.lineWidth = Math.max(1.4, s * .08); ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(x + p, y + p); ctx.lineTo(x + w - p, y + h - p); ctx.moveTo(x + w - p, y + p); ctx.lineTo(x + p, y + h - p); ctx.stroke();
+      }
+    }
+    if (!won) {
+      for (const major of [false, true]) {
+        ctx.strokeStyle = major ? pal.major : pal.minor; ctx.lineWidth = major ? 2 : 1; ctx.lineCap = "butt";
+        ctx.beginPath();
+        for (let i = 0; i <= n; i++) {
+          const big = i % 5 === 0 || i === n;
+          if (big !== major) continue;
+          const o = i === 0 ? 1 : i === n ? -1 : 0, e = major ? o : .5 / this.r;
+          ctx.moveTo(X(i) + e, gy); ctx.lineTo(X(i) + e, gy + vh);
+          ctx.moveTo(gx, Y(i) + e); ctx.lineTo(gx + vw, Y(i) + e);
+        }
+        ctx.stroke();
+      }
+      ctx.strokeStyle = pal.accent; ctx.lineWidth = Math.max(2, s * .11);
+      for (const i of this.targets) { const c = i % n, r = (i - c) / n; ctx.strokeRect(X(c) + 1.5, Y(r) + 1.5, s - 3, s - 3); }
+      if (this.cursor) { ctx.lineWidth = 3; ctx.strokeRect(X(this.cursor.c) + 1.5, Y(this.cursor.r) + 1.5, s - 3, s - 3); }
+    }
+    ctx.restore();
+
+    // running count beside the finger
+    const k = this.stroke;
+    if (k && k.idx.length > 1) {
+      const label = String(k.idx.length), fs = 19, w = Math.max(38, label.length * 12 + 22), h = 34;
+      ctx.font = this.font(fs, 800);
+      const x = Math.max(2, Math.min(gx + vw - w, k.x - w / 2)), y = k.y - 74 < 0 ? k.y + 40 : k.y - 74;
+      ctx.fillStyle = pal.accent; ctx.beginPath(); ctx.roundRect(x, Math.min(y, gy + vh - h), w, h, 17); ctx.fill();
+      ctx.fillStyle = pal.on; ctx.textAlign = "center"; ctx.fillText(label, x + w / 2, Math.min(y, gy + vh - h) + h / 2 + 1);
+    }
+  }
+
+  // ---- input
+  pos(e) { const b = this.cv.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; }
+  cell(p, clamp) {
+    let c = Math.floor((p.x - this.gx + this.sx) / this.s), r = Math.floor((p.y - this.gy + this.sy) / this.s);
+    if (clamp) { c = Math.max(0, Math.min(this.n - 1, c)); r = Math.max(0, Math.min(this.n - 1, r)); }
+    else if (p.x < this.gx || p.y < this.gy || c < 0 || r < 0 || c >= this.n || r >= this.n) return null;
+    return { c, r };
+  }
+  down(e) {
+    if (this.locked) return;
+    e.preventDefault(); this.cv.focus({ preventScroll: true }); this.cursor = null;
+    const p = this.pos(e);
+    this.pointers.set(e.pointerId, p);
+    try { this.cv.setPointerCapture(e.pointerId); } catch (x) {}
+    if (this.pointers.size === 2 && !this.canZoom) return;
+    if (this.pointers.size === 2) {                    // second finger: stop drawing, start moving the board
+      this.cancel();
+      const [a, b] = [...this.pointers.values()];
+      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: this.zoom, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      return;
+    }
+    if (this.pointers.size > 2 || this.pinch) return;
+    const at = this.cell(p);
+    if (!at) return;
+    const tool = e.button === 2 ? 3 - this.tool : this.tool;
+    this.begin(at, tool, p, e.pointerId);
+  }
+  begin(at, tool, p, id) {
+    const from = this.cells[at.r * this.n + at.c];
+    this.clearMarks(); this.on.touch();
+    this.stroke = { id, start: at, head: at, from, to: from === tool ? 0 : tool, idx: [], old: [], x: p.x, y: p.y, axis: null };
+    this.extend(at);
+  }
+  // The stroke is a straight run from where it began, so sliding back shortens it.
+  extend(at) {
+    const k = this.stroke, n = this.n;
+    const dr = at.r - k.start.r, dc = at.c - k.start.c;
+    if (!dr && !dc) k.axis = null; else if (k.axis === null) k.axis = Math.abs(dc) >= Math.abs(dr) ? 0 : 1;
+    const len = k.axis === null ? 0 : k.axis ? dr : dc, step = Math.sign(len);
+    k.idx.forEach((i, j) => this.cells[i] = k.old[j]);
+    k.idx = []; k.old = [];
+    for (let d = 0; d <= Math.abs(len); d++) {
+      const r = k.start.r + (k.axis === 1 ? d * step : 0), c = k.start.c + (k.axis === 0 ? d * step : 0), i = r * n + c;
+      if (this.cells[i] === k.from) { k.idx.push(i); k.old.push(this.cells[i]); this.cells[i] = k.to; }
+      k.head = { r, c };
+    }
+    this.refresh(); this.draw();
+  }
+  move(e) {
+    const p = this.pos(e);
+    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p);
+    if (this.pinch && this.pointers.size >= 2) {
+      const [a, b] = [...this.pointers.values()], x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+      this.sx -= x - this.pinch.x; this.sy -= y - this.pinch.y; this.pinch.x = x; this.pinch.y = y;
+      this.setZoom(this.pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / this.pinch.d, x - this.gx, y - this.gy);
+      return;
+    }
+    const k = this.stroke;
+    if (k && k.id === e.pointerId) {
+      k.x = p.x; k.y = p.y;
+      const at = this.cell(p, true), before = k.idx.length, h = k.head;
+      const along = k.axis === 0 ? at.c !== h.c : k.axis === 1 ? at.r !== h.r : at.c !== h.c || at.r !== h.r;
+      if (along) { this.extend(at); if (k.idx.length !== before) this.on.tick(); } else this.draw();
+    } else if (e.pointerType === "mouse" && !this.locked) { this.hover = this.cell(p); this.draw(); }
+  }
+  up(e, type) {
+    this.pointers.delete(e.pointerId);
+    if (this.pinch) { if (!this.pointers.size) this.pinch = null; return; }
+    const k = this.stroke;
+    if (!k || k.id !== e.pointerId) return;
+    if (type === "pointercancel") return this.cancel();
+    this.finish();
+  }
+  finish() {
+    const k = this.stroke;
+    this.stroke = null;
+    this.on.stroke(k.idx.map((i, j) => [i, k.old[j], k.to]));
+    this.draw();
+  }
+  cancel() {
+    const k = this.stroke;
+    if (!k) return;
+    k.idx.forEach((i, j) => this.cells[i] = k.old[j]);
+    this.stroke = null; this.refresh(); this.draw();
+  }
+  wheel(e) {
+    if (this.locked || !this.canZoom) return;
+    e.preventDefault();
+    const p = this.pos(e);
+    if (e.ctrlKey || e.metaKey || this.zoom === 1) this.setZoom(this.zoom * Math.exp(-e.deltaY * .003), p.x - this.gx, p.y - this.gy);
+    else { this.sx += e.deltaX; this.sy += e.deltaY; this.clampScroll(); this.draw(); }
+  }
+  key(e) {
+    if (this.locked || e.ctrlKey || e.metaKey || this.stroke) return;
+    const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    if (d) {
+      const c = this.cursor;
+      this.cursor = c ? { r: (c.r + d[0] + this.n) % this.n, c: (c.c + d[1] + this.n) % this.n } : { r: 0, c: 0 };
+      this.sx = Math.min(this.cursor.c * this.s, Math.max(this.sx, (this.cursor.c + 1) * this.s - this.vw));
+      this.sy = Math.min(this.cursor.r * this.s, Math.max(this.sy, (this.cursor.r + 1) * this.s - this.vh));
+      this.draw();
+    } else if (this.cursor && (e.key === " " || e.key === "Enter" || e.key.toLowerCase() === "x")) {
+      this.begin(this.cursor, e.key.toLowerCase() === "x" ? 2 : 1, { x: -99, y: -99 }, -1);
+      this.finish();
+    } else return;
+    e.preventDefault();
+  }
+
+  win(done) {
+    this.locked = "won"; this.zoom = 1; this.clearMarks(); this.wrong.clear(); this.cursor = this.hover = null;
+    this.layout();
+    const t0 = performance.now(), ms = matchMedia("(prefers-reduced-motion:reduce)").matches ? 1 : 900;
+    const step = t => {
+      this.pop = Math.min(1, Math.max(0, (t - t0) / ms)); this.draw();
+      this.pop < 1 ? requestAnimationFrame(step) : done();
+    };
+    requestAnimationFrame(step);
+  }
+}

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nonogram</title>
+<meta name="claude:search" content="Nonogram is a picture logic puzzle game, also known as picross, griddlers or hanjie. Players fill squares using number clues to reveal a picture, through 500 levels from 5 by 5 to 20 by 20, a free pick of difficulty, and a daily puzzle. It has light and dark mode, eight colour themes, hints that explain the logic, undo and redo, and a collection of finished pictures. It shows no ads.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nonogram">
+<style>@font-face{font-family:Figtree;src:url(figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}</style>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="page"></main>
+
+<section id="game" hidden aria-label="Puzzle">
+  <header class="bar">
+    <button class="icon" data-a="leave" aria-label="Back"><svg><use href="#i-back"/></svg></button>
+    <h1 id="g-title"></h1>
+    <button class="icon" data-a="settings" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
+  </header>
+  <div class="meter"><span class="count"><i></i><b id="g-count"></b></span><span id="g-lives" aria-live="polite"></span><span id="g-time"></span><button class="icon" id="b-zoom" data-a="zoom" aria-label="Zoom" aria-pressed="false"><svg><use href="#i-zoom"/></svg></button></div>
+  <div id="stage"><canvas id="board" tabindex="0" role="application" aria-label="Puzzle grid. Arrow keys move, space fills, X crosses, Z undoes, Y redoes, H gives a hint."></canvas></div>
+  <div id="note" role="status"></div>
+  <div class="tools">
+    <button class="tool" data-a="undo" id="b-undo" aria-label="Undo"><svg><use href="#i-undo"/></svg></button>
+    <button class="tool" data-a="redo" id="b-redo" aria-label="Redo"><svg><use href="#i-redo"/></svg></button>
+    <div class="switch" id="b-tool" role="radiogroup" aria-label="Drawing tool">
+      <button role="radio" data-a="tool:2" aria-label="Cross out"><svg><use href="#i-x"/></svg></button>
+      <button role="radio" data-a="tool:1" aria-label="Fill"><i></i></button>
+    </div>
+    <button class="tool" data-a="check" id="b-check" aria-label="Check for mistakes"><svg><use href="#i-check"/></svg></button>
+    <button class="tool" data-a="hint" id="b-hint" aria-label="Hint"><svg><use href="#i-bulb"/></svg></button>
+  </div>
+  <div class="tool-names" aria-hidden="true"><span>Undo</span><span>Redo</span><span></span><span id="n-check">Check</span><span>Hint</span></div>
+</section>
+
+<div id="veil" hidden></div>
+<div id="sheet" role="dialog" aria-modal="true" hidden></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="i-back"><path d="M15 4l-8 8 8 8"/></g>
+    <g id="i-next"><path d="M9 5l7 7-7 7"/></g>
+    <g id="i-gear"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8l1.6 2.5 2.9-.7.7 2.9 2.7 1.3-1.2 2.7 1.2 2.9-2.7 1.3-.7 2.9-2.9-.6-1.6 2.4-1.6-2.4-2.9.6-.7-2.9-2.7-1.3 1.2-2.9-1.2-2.7 2.7-1.3.7-2.9 2.9.7z"/></g>
+    <g id="i-cup"><path d="M7 4h10v5a5 5 0 0 1-10 0zM7 5.5H4c0 3.5 1.2 5 3.5 5M17 5.5h3c0 3.5-1.2 5-3.5 5M12 14v4M8.5 20h7"/></g>
+    <g id="i-moon"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></g>
+    <g id="i-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></g>
+    <g id="i-undo"><path d="M8.5 4L4.5 8l4 4M5 8h8a6 6 0 0 1 0 12H8"/></g>
+    <g id="i-redo"><path d="M15.5 4l4 4-4 4M19 8h-8a6 6 0 0 0 0 12h5"/></g>
+    <g id="i-x"><path d="M6 6l12 12M18 6L6 18"/></g>
+    <g id="i-check"><path d="M4.5 12.5l5 5 10-11"/></g>
+    <g id="i-bulb"><path d="M9 17.5c0-2.5-3-3.5-3-7.5a6 6 0 0 1 12 0c0 4-3 5-3 7.5zM10 21h4"/></g>
+    <g id="i-zoom"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5M10.5 8v5M8 10.5h5"/></g>
+    <g id="i-home" class="solid"><path d="M12 3l9 8h-2.5v9h-4.5v-6h-4v6H5.5v-9H3z"/></g>
+    <g id="i-day" class="solid"><path fill-rule="evenodd" d="M7 2.5h2V5h6V2.5h2V5h1.5A2.5 2.5 0 0 1 21 7.5v11a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5v-11A2.5 2.5 0 0 1 5.5 5H7zM5.5 10v8.5h13V10z"/><path d="M8 12h3.5v3.5H8z"/></g>
+    <g id="i-grid" class="solid"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></g>
+    <g id="i-lock" class="solid"><path fill-rule="evenodd" d="M6 10V8a6 6 0 0 1 12 0v2h1v11H5V10zm2.5 0h7V8a3.5 3.5 0 0 0-7 0z"/></g>
+    <g id="i-heart" class="solid"><path d="M12 20.5C5 15.8 3 12.4 3 9a4.7 4.7 0 0 1 9-2 4.7 4.7 0 0 1 9 2c0 3.4-2 6.8-9 11.5z"/></g>
+  </defs>
+</svg>
+
+<script src="engine.js"></script>
+<script src="puzzles.js"></script>
+<script src="retired.js"></script>
+<script src="store.js"></script>
+<script src="board.js"></script>
+<script>window.BUILD = "a01e36ced996";</script>
+<script src="offline.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
