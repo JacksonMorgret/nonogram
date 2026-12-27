@@ -343,6 +343,7 @@ function show(name, keepScroll) {
     const cv = $("hero"), id = last ? last[0] : "20-rocket";
     paint(cv, BANK.has(id) || last ? id : "20-rocket", { pad: 20, back: board.pal.card });
   }
+  if (name === "touch") startPad();
   if (name === "levels" && !keepScroll) { const now = page.querySelector(".now"); if (now) now.scrollIntoView({ block: "center" }); }
 }
 const latest = () => Object.keys(S().games).filter(saved).sort((a, b) => S().games[b].at - S().games[a].at)[0];
@@ -409,8 +410,14 @@ const SCREENS = {
       <div class="group">${tog("sound", "Sounds")}${navigator.vibrate ? tog("buzz", "Vibration") : ""}</div>
       <div class="group"><div class="row"><span>Backup</span><small>${Store.status === "synced" ? "On" : "This device only"}</small></div><button class="row" data-a="transfer"><span>Move or back up progress</span>${icon("next")}</button></div>
       <p class="tip">${Store.status === "synced" ? "Your progress is saved to your account, so it follows you to other devices." : "Your progress is saved on this device. Copy a code now and then to keep a backup."}</p>
+      <div class="group"><button class="row" data-a="touch"><span>Touch check</span>${icon("next")}</button></div>
+      <p class="tip">If presses land in the wrong place, this shows where your phone feels them.</p>
       <div class="group"><button class="row warn" data-a="ask-reset"><span>Reset progress</span></button></div>
       <p class="tip">No ads. Pictures adapted from Fluent UI Emoji (Microsoft) and Phosphor Icons, both MIT licensed.</p></div>`;
+  },
+  touch() {
+    return bar("Touch check", "settings-again", "settings-back") + `<div class="scroll"><p class="tip">Press the middle of each circle. A red dot shows where the phone felt your finger.</p>
+      <div id="pad">${[[14, 14], [86, 14], [50, 50], [14, 86], [86, 86]].map(([x, y]) => `<i style="left:${x}%;top:${y}%"></i>`).join("")}</div><p id="facts"></p></div>`;
   },
   mode() {
     const m = S().set.mode, row = (k, t, d) => `<div class="group"><button class="row" role="radio" aria-checked="${m === k}" data-a="mode:${k}"><span>${t}</span>${m === k ? `<svg class="tick"><use href="#i-check"/></svg>` : ""}</button></div><p class="tip">${d}</p>`;
@@ -418,12 +425,69 @@ const SCREENS = {
   },
 };
 
+// After the keyboard closes (or a turn, or a return to the app), an iPhone Home Screen app can be left with the page
+// pushed up while it still looks right, so presses land away from what is drawn. Put it back whenever nobody is typing.
+const typing = () => { const a = document.activeElement; return !!a && a.matches("textarea:not([readonly]),input"); };
+const stopTyping = () => { const a = document.activeElement; if (a && a.matches("textarea,input")) a.blur(); };   // removing a focused box can leave the keyboard state stuck
+const shifted = () => { const v = window.visualViewport; return Math.max(Math.abs(scrollY), Math.abs(scrollX), v ? Math.abs(v.offsetTop) : 0, v ? Math.abs(v.offsetLeft) : 0, Math.abs(document.body.getBoundingClientRect().top)); };
+const tallest = {};
+let fixes = 0, worst = 0;
+function straighten() {
+  const v = window.visualViewport;
+  if (typing() || (v && v.scale > 1.01)) return;
+  const off = shifted();
+  if (off >= 1) {
+    fixes++; worst = Math.max(worst, Math.round(off));
+    scrollTo(0, 1); scrollTo(0, 0);
+    document.documentElement.scrollTop = document.body.scrollTop = 0;
+  }
+  // The height can also stay stuck at its with-keyboard size until something as tall as the screen is laid out again.
+  if (!navigator.standalone) return;
+  const w = innerWidth, h = innerHeight, el = game.hidden ? page : game;
+  if (h >= (tallest[w] || 0)) tallest[w] = h;
+  else if (tallest[w] - h > 4) {
+    const sc = el.querySelector(".scroll"), top = sc ? sc.scrollTop : 0;
+    el.style.display = "none"; void el.offsetHeight; el.style.display = "";
+    if (sc) sc.scrollTop = top;
+    if (innerHeight < tallest[w] - 4) tallest[w] = innerHeight;   // it really is this size now, so don't keep trying
+  }
+}
+let settling = [];
+function settle() { settling.forEach(clearTimeout); settling = [0, 150, 400, 900].map(ms => setTimeout(straighten, ms)); }
+for (const t of ["resize", "orientationchange", "pageshow", "scroll", "focusout"]) addEventListener(t, settle);
+if (window.visualViewport) for (const t of ["resize", "scroll"]) visualViewport.addEventListener(t, settle);
+document.addEventListener("pointerup", () => { if (!typing() && shifted() >= 1) settle(); }, true);
+
+function touchFacts() {
+  const v = window.visualViewport, b = document.body.getBoundingClientRect(), g = page.getBoundingClientRect(), c = getComputedStyle(page), r = Math.round;
+  return `app ${navigator.standalone ? "home screen" : "browser"}, ${(navigator.userAgent.match(/(?:OS|Version)[ /][\d_.]+/g) || ["?"]).join(" ")}
+screen ${window.screen.width}x${window.screen.height}, page ${innerWidth}x${innerHeight}, box ${r(g.top)} to ${r(g.bottom)}
+view ${v ? `${r(v.width)}x${r(v.height)} at ${r(v.offsetLeft)},${r(v.offsetTop)} x${v.scale.toFixed(2)}` : "none"}
+scroll ${r(scrollY)}, body ${r(b.top)}, edges ${c.paddingTop} ${c.paddingBottom}
+straightened ${fixes} times, most ${worst}`;
+}
+function startPad() {
+  const pad = $("pad"), out = $("facts");
+  let n = 0, miss = [];
+  const say = () => { out.textContent = `${n} presses${miss.length ? `, last off by ${miss.join(",")}` : ""}\n${touchFacts()}`; };
+  pad.addEventListener("touchstart", e => e.preventDefault(), { passive: false });
+  pad.addEventListener("pointerdown", e => {
+    const b = pad.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, dot = document.createElement("u");
+    const [near] = [...pad.querySelectorAll("i")].map(t => [x - t.offsetLeft - 22, y - t.offsetTop - 22]).sort((p, q) => Math.hypot(...p) - Math.hypot(...q));
+    n++; miss = near.map(Math.round);
+    dot.style.left = x + "px"; dot.style.top = y + "px"; pad.append(dot); say();
+  });
+  say();
+}
+
 function openSheet(html, closable = true) {
+  stopTyping();
   sheet.innerHTML = html; sheet.hidden = veil.hidden = false; veil.dataset.a = closable ? "close" : "";
+  sheet.classList.toggle("high", !!sheet.querySelector("textarea"));
   paintAll(sheet);
   const b = sheet.querySelector("button"); if (b) b.focus({ preventScroll: true });
 }
-function closeSheet() { sheet.hidden = veil.hidden = true; }
+function closeSheet() { stopTyping(); sheet.hidden = veil.hidden = true; }
 
 function leave() {
   if (G && !G.over) keep();
@@ -452,7 +516,7 @@ const ACT = {
   },
   flip: () => { setOption("look", isDark() ? "light" : "dark"); applyTheme(); show("home"); },
   settings: () => { if (G) keep(); settingsFrom = G ? "game" : screen; show("settings"); },
-  "settings-again": () => show("settings"),
+  "settings-again": () => show("settings"), touch: () => show("touch"),
   "settings-back": () => {
     if (settingsFrom === "game" && G) { page.hidden = true; game.hidden = false; screen = "game"; applyZoom(); board.layout(); hud(); } else show(SCREENS[settingsFrom] ? settingsFrom : "home");
   },
@@ -510,15 +574,15 @@ document.addEventListener("keydown", e => {
   else if (k === "h" && !e.metaKey && !e.ctrlKey) hint(); else return;
   e.preventDefault();
 });
-document.addEventListener("visibilitychange", () => { if (document.hidden) { if (G && !G.over) keep(); Store.push(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { if (G && !G.over) keep(); Store.push(); } else settle(); });
 addEventListener("pagehide", () => { if (G && !G.over) keep(); });
 systemDark.addEventListener("change", () => { applyTheme(); if (!page.hidden) show(screen, true); });
 
 function start(d) {
   Store.load(); applyTheme();
-  if (d && d.slot && saved(d.slot)) play(d.slot); else show(d && SCREENS[d.screen] && d.screen !== "mode" ? d.screen : "home");
+  if (d && d.slot && saved(d.slot)) play(d.slot); else show(d && SCREENS[d.screen] && d.screen !== "mode" && d.screen !== "touch" ? d.screen : "home");
   Store.onchange = () => { applyTheme(); if (!page.hidden && sheet.hidden) show(screen, true); };
-  Store.connect();
+  Store.connect(); settle();
   if (window.OFFLINE_COPY) OFFLINE_COPY();
   if (document.fonts) document.fonts.load("600 14px Figtree").then(() => board.layout(), () => {});
 }

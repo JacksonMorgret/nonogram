@@ -8,7 +8,8 @@ class Board {
     this.targets = new Set(); this.wrong = new Set(); this.pop = 1; this.pal = {}; this.canZoom = true;
     canvas.addEventListener("pointerdown", e => this.down(e));
     canvas.addEventListener("pointermove", e => this.move(e));
-    for (const t of ["pointerup", "pointercancel"]) canvas.addEventListener(t, e => this.up(e, t));
+    for (const t of ["touchstart", "touchmove"]) canvas.addEventListener(t, e => e.cancelable && e.preventDefault(), { passive: false });   // keep iOS from treating a press as a scroll, zoom or text selection
+    for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) canvas.addEventListener(t, e => this.up(e, t));
     canvas.addEventListener("pointerleave", () => { if (!this.stroke && this.hover) { this.hover = null; this.draw(); } });
     canvas.addEventListener("contextmenu", e => e.preventDefault());
     canvas.addEventListener("wheel", e => this.wheel(e), { passive: false });
@@ -21,7 +22,7 @@ class Board {
   open(n, clues, cells) {
     this.n = n; this.clues = clues; this.cells = cells; this.locked = false; this.pop = 1;
     this.zoom = 1; this.sx = this.sy = 0; this.stroke = null; this.cursor = this.hover = null;
-    this.pointers.clear(); this.wrong.clear(); this.clearMarks(); this.refresh(); this.layout();
+    this.pointers.clear(); this.pinch = null; this.wrong.clear(); this.clearMarks(); this.refresh(); this.layout();
   }
   clearMarks() { this.focusLine = null; this.targets.clear(); }
 
@@ -187,27 +188,44 @@ class Board {
   }
   down(e) {
     if (this.locked) return;
-    e.preventDefault(); this.cv.focus({ preventScroll: true }); this.cursor = null;
-    const p = this.pos(e);
+    e.preventDefault(); this.cursor = null;
+    if (e.pointerType !== "touch") this.cv.focus({ preventScroll: true });
+    if (e.isPrimary) {                                 // first finger down: anything still remembered is a lift the phone never reported
+      if (this.stroke) this.finish();
+      this.pointers.clear(); this.pinch = null;
+      if (this.locked) return;
+    }
+    const p = this.pos(e), tool = e.button === 2 ? 3 - this.tool : this.tool;
     this.pointers.set(e.pointerId, p);
     try { this.cv.setPointerCapture(e.pointerId); } catch (x) {}
-    if (this.pointers.size === 2 && !this.canZoom) return;
-    if (this.pointers.size === 2) {                    // second finger: stop drawing, start moving the board
+    const k = this.stroke;
+    if (k && (!this.canZoom || k.axis !== null && e.timeStamp - k.t > 200)) {   // the other hand starts a new mark: keep the first one
+      this.finish(); this.pointers.delete(k.id);
+      if (this.locked) return;
+    }
+    if (this.pointers.size === 2 && this.canZoom) {    // second finger: move the board, unless both turn out to be quick taps
+      const taps = this.pinch && !this.pinch.moved ? this.pinch.taps : this.stroke ? [{ at: this.stroke.start, tool: this.stroke.tool, p }] : [];
       this.cancel();
-      const [a, b] = [...this.pointers.values()];
-      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: this.zoom, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      taps.push({ at: this.cell(p), tool, p });
+      this.pinch = { from: new Map(this.pointers), taps, t: e.timeStamp, moved: false };
+      this.grip();
       return;
     }
     if (this.pointers.size > 2 || this.pinch) return;
     const at = this.cell(p);
     if (!at) return;
-    const tool = e.button === 2 ? 3 - this.tool : this.tool;
     this.begin(at, tool, p, e.pointerId);
+    this.stroke.t = e.timeStamp; this.stroke.slop = e.pointerType === "touch" ? Math.min(9, this.s * .5) : 0;
+  }
+  // Remember where two fingers hold the board, to measure their movement from.
+  grip() {
+    const [a, b] = [...this.pointers.values()];
+    Object.assign(this.pinch, { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), z: this.zoom, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   }
   begin(at, tool, p, id) {
     const from = this.cells[at.r * this.n + at.c];
     this.clearMarks(); this.on.touch();
-    this.stroke = { id, start: at, head: at, from, to: from === tool ? 0 : tool, idx: [], old: [], x: p.x, y: p.y, axis: null };
+    this.stroke = { id, tool, x0: p.x, y0: p.y, slop: 0, start: at, head: at, from, to: from === tool ? 0 : tool, idx: [], old: [], x: p.x, y: p.y, axis: null };
     this.extend(at);
   }
   // The stroke is a straight run from where it began, so sliding back shortens it.
@@ -228,6 +246,13 @@ class Board {
   move(e) {
     const p = this.pos(e);
     if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p);
+    if (this.pinch && !this.pinch.moved) {
+      const o = this.pinch.from.get(e.pointerId);
+      if (!o || Math.hypot(p.x - o.x, p.y - o.y) < 10) return;
+      this.pinch.moved = true;
+      if (this.pointers.size >= 2) this.grip();
+      return;
+    }
     if (this.pinch && this.pointers.size >= 2) {
       const [a, b] = [...this.pointers.values()], x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
       this.sx -= x - this.pinch.x; this.sy -= y - this.pinch.y; this.pinch.x = x; this.pinch.y = y;
@@ -236,18 +261,25 @@ class Board {
     }
     const k = this.stroke;
     if (k && k.id === e.pointerId) {
-      k.x = p.x; k.y = p.y;
+      if (k.slop && Math.hypot(p.x - k.x0, p.y - k.y0) < k.slop) return;   // a fingertip rolls a little; that is still one square
+      k.slop = 0; k.x = p.x; k.y = p.y;
       const at = this.cell(p, true), before = k.idx.length, h = k.head;
       const along = k.axis === 0 ? at.c !== h.c : k.axis === 1 ? at.r !== h.r : at.c !== h.c || at.r !== h.r;
       if (along) { this.extend(at); if (k.idx.length !== before) this.on.tick(); } else this.draw();
     } else if (e.pointerType === "mouse" && !this.locked) { this.hover = this.cell(p); this.draw(); }
   }
   up(e, type) {
+    if (type === "lostpointercapture" && !this.pointers.has(e.pointerId)) return;   // the usual end of a press, already handled
     this.pointers.delete(e.pointerId);
-    if (this.pinch) { if (!this.pointers.size) this.pinch = null; return; }
+    if (this.pinch) {
+      if (this.pointers.size) return;
+      const q = this.pinch;
+      this.pinch = null;
+      if (type === "pointerup" && !q.moved && e.timeStamp - q.t < 500) for (const { at, tool, p } of q.taps) if (at && !this.locked) { this.begin(at, tool, p, -1); this.finish(); }
+      return;
+    }
     const k = this.stroke;
     if (!k || k.id !== e.pointerId) return;
-    if (type === "pointercancel") return this.cancel();
     this.finish();
   }
   finish() {
