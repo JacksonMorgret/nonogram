@@ -67,11 +67,11 @@ function colours(id, dark) {
   return dark ? {
     accent: da, on: mix(dg, K, .3), fill: df, page: dg, ground: mix(dg, K, .25), card: mix(dg, W, .07), card2: mix(dg, W, .12), ink: "#f2f3f5", mute: mix(dg, W, .62),
     pill: mix(dg, W, .13), line: mix(dg, W, .16), off: mix(dg, W, .28), ctl: mix(dg, W, .1), shadow: "#0006", bad: "#ff6b6b",
-    edge: mix(dg, W, .2), clue: mix(df, W, .65), spent: mix(dg, W, .4), minor: mix(dg, W, .24), major: mix(dg, W, .66), cell: mix(dg, W, .03), cross: mix(df, dg, .3), hot: mix(dg, da, .4), wash: da + "2b",
+    edge: mix(dg, W, .2), clue: mix(df, W, .65), spent: mix(dg, W, .4), minor: mix(dg, W, .24), major: mix(dg, W, .66), cell: mix(dg, W, .03), cross: mix(df, dg, .3), glow: mix(da, K, .22), haze: .34, hot: mix(dg, da, .4), wash: da + "2b",
   } : {
     accent: a, on: W, fill: f, page: W, ground: mix(t, W, .35), card: W, card2: W, ink: "#121417", mute: mix(mix(f, "#6b7078", .6), W, .06),
     pill: t, line: mix(t, "#7a8088", .22), off: mix(t, "#7a8088", .35), ctl: mix(t, W, .3), shadow: f + "26", bad: "#d92c2c",
-    edge: mix(t, f, .13), clue: mix(f, "#0a0830", .45), spent: mix(f, W, .55), minor: mix(f, W, .72), major: mix(f, K, .75), cell: W, cross: f, hot: mix(t, a, .28), wash: a + "1c",
+    edge: mix(t, f, .13), clue: mix(f, "#0a0830", .45), spent: mix(f, W, .55), minor: mix(f, W, .72), major: mix(f, K, .75), cell: W, cross: f, glow: mix(mix(f, a, .7), W, .16), haze: .42, hot: mix(t, a, .28), wash: a + "1c",
   };
 }
 function applyTheme() {
@@ -102,7 +102,7 @@ function sound(kind) {
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
     if (audio.state === "suspended") audio.resume();
-    const notes = { fill: [520], cross: [340], tick: [620], bad: [180, 140], win: [523, 659, 784, 1047] }[kind];
+    const notes = { fill: [520], cross: [340], tick: [620], bad: [180, 140], line: [659, 880], win: [523, 659, 784, 1047] }[kind];
     notes.forEach((hz, i) => {
       const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * .11;
       o.frequency.value = hz; o.type = kind === "bad" ? "square" : "triangle";
@@ -204,6 +204,7 @@ function autoCross(touched, list) {
 // Apply a finished stroke: check it in Standard, add automatic crosses, remember it for undo.
 function commit(list) {
   if (!list.length || !G || G.over) return;
+  const was = matched(before(list)), tip = list[list.length - 1][0];
   let slip = false;
   if (G.mode === "standard") {
     const at = list.findIndex(([i, , to]) => to && (to === 1) !== (G.p.sol[i] === 1));
@@ -222,7 +223,24 @@ function commit(list) {
   sound(slip ? "bad" : list[0][2] === 1 ? "fill" : "cross");
   if (slip) { applyMode(); note(G.lives > 0 ? `That one was ${G.p.sol[list.find(x => board.wrong.has(x[0]))[0]] ? "a filled square" : "an empty square"}. ${G.lives === 1 ? "1 life" : G.lives + " lives"} left.` : "Out of lives."); }
   after();
+  celebrate(was, tip, list);
   if (slip && G.lives <= 0 && !G.over) outOfLives();
+}
+// Which rows and columns have all their numbers in order, as "axis:line".
+function matched(cells) {
+  const { n, clues } = G.p, out = new Set();
+  for (let axis = 0; axis < 2; axis++) for (let i = 0; i < n; i++)
+    if (String(Engine.clueOf(Engine.lineOf(cells, n, axis, i))) === String((axis ? clues.cols : clues.rows)[i])) out.add(`${axis}:${i}`);
+  return out;
+}
+const before = list => { const c = G.cells.slice(); for (const [i, old] of list) c[i] = old; return c; };
+// Light up every line this move finished, starting from the square that finished it.
+function celebrate(was, tip, list) {
+  if (!G || G.over) return;
+  const n = G.p.n, lines = [...matched(G.cells)].filter(k => !was.has(k)).map(k => k.split(":").map(Number));
+  if (!lines.length) return;
+  board.sweep(lines.map(([axis, i]) => ({ axis, i, from: axis ? Math.floor(tip / n) : tip % n })), list.filter(x => x[2] === 2 && x[1] === 0).map(x => x[0]));
+  sound("line");
 }
 function after() {
   board.refresh(); board.draw(); hud();
@@ -318,10 +336,11 @@ function hint() {
   board.draw();
   const go = () => {
     G.hints++; board.clearMarks(); note("");
+    const was = matched(G.cells);
     const list = cells.map(i => [i, 0, G.p.sol[i] ? 1 : 2]);
     for (const [i, , v] of list) G.cells[i] = v;
     if (S().set.autoX) autoCross(cells, list);
-    G.undo.push(list); G.redo = []; sound("fill"); after();
+    G.undo.push(list); G.redo = []; sound("fill"); after(); celebrate(was, cells[cells.length - 1], list);
   };
   go.hint = true;
   note(why, h.fills.length ? "Fill it in" : "Cross it out", go);

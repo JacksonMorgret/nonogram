@@ -1,11 +1,13 @@
 // The puzzle grid: drawing, touch, zoom and keyboard. Knows nothing about levels or saving.
 "use strict";
+// A finished line lights up square by square, starting where the finger was: each square grows, holds, then fades (ms).
+const SWEEP = { step: 20, grow: 200, hold: 260, fade: 220, settle: 320 };
 class Board {
   constructor(canvas, stage, on) {
     this.cv = canvas; this.stage = stage; this.on = on; this.ctx = canvas.getContext("2d");
     this.tool = 1; this.zoom = 1; this.sx = this.sy = 0;
     this.pointers = new Map(); this.stroke = null; this.cursor = null; this.focusLine = null;
-    this.targets = new Set(); this.wrong = new Set(); this.pop = 1; this.pal = {}; this.canZoom = true;
+    this.targets = new Set(); this.wrong = new Set(); this.pop = 1; this.pal = {}; this.canZoom = true; this.sweeps = [];
     canvas.addEventListener("pointerdown", e => this.down(e));
     canvas.addEventListener("pointermove", e => this.move(e));
     for (const t of ["touchstart", "touchmove"]) canvas.addEventListener(t, e => e.cancelable && e.preventDefault(), { passive: false });   // keep iOS from treating a press as a scroll, zoom or text selection
@@ -22,7 +24,34 @@ class Board {
   open(n, clues, cells) {
     this.n = n; this.clues = clues; this.cells = cells; this.locked = false; this.pop = 1;
     this.zoom = 1; this.sx = this.sy = 0; this.stroke = null; this.cursor = this.hover = null;
-    this.pointers.clear(); this.pinch = null; this.wrong.clear(); this.clearMarks(); this.refresh(); this.layout();
+    this.pointers.clear(); this.pinch = null; this.sweeps = []; this.wrong.clear(); this.clearMarks(); this.refresh(); this.layout();
+  }
+  // Light up finished lines: [{axis, i, from}], from = the square to start at. fresh = X's just added, shown as the light reaches them.
+  sweep(lines, fresh) {
+    if (!lines.length) return;
+    const t0 = performance.now(), still = matchMedia("(prefers-reduced-motion:reduce)").matches;
+    this.sweeps = this.sweeps.filter(s => !lines.some(l => l.axis === s.axis && l.i === s.i));
+    for (const l of lines) this.sweeps.push({ ...l, t0, still, fresh: new Set(fresh), end: (still ? 0 : Math.max(l.from, this.n - 1 - l.from) * SWEEP.step) + SWEEP.grow + SWEEP.hold });
+    if (this.sweeping) return;
+    this.sweeping = true;
+    const step = () => {
+      const now = performance.now();
+      this.sweeps = this.sweeps.filter(s => now - s.t0 < s.end + SWEEP.settle && this.state[s.axis][s.i].match);
+      this.draw();
+      if (this.sweeps.length) requestAnimationFrame(step); else this.sweeping = false;
+    };
+    requestAnimationFrame(step);
+  }
+  // What each lit square looks like right now: k = size, a = strength, wait = its X has not appeared yet.
+  glow() {
+    const out = new Map(), now = performance.now(), ease = x => 1 - (1 - x) ** 2, unit = x => Math.max(0, Math.min(1, x));
+    for (const s of this.sweeps) for (let p = 0; p < this.n; p++) {
+      const at = Engine.cellAt(this.n, s.axis, s.i, p), t = now - s.t0 - (s.still ? 0 : Math.abs(p - s.from) * SWEEP.step);
+      const k = s.still ? 1 : ease(unit(t / SWEEP.grow)), a = 1 - unit((t - SWEEP.grow - SWEEP.hold) / SWEEP.fade), old = out.get(at);
+      const g = { k: t < 0 ? 0 : k, a, wait: t < 0 && s.fresh.has(at) };
+      out.set(at, !old ? g : { ...(g.k * g.a > old.k * old.a ? g : old), wait: g.wait && old.wait });
+    }
+    return out;
   }
   clearMarks() { this.focusLine = null; this.targets.clear(); }
 
@@ -92,10 +121,17 @@ class Board {
       const clue = (axis ? this.clues.cols : this.clues.rows)[i], st = this.state[axis][i];
       const hot = at && (axis ? at.c : at.r) === i, hinted = this.focusLine && this.focusLine.axis === axis && this.focusLine.i === i;
       const a = axis ? X(i) : Y(i), pad = Math.min(2, s * .06);
+      const sw = this.sweeps.find(w => w.axis === axis && w.i === i), done = sw ? Math.max(0, Math.min(1, (performance.now() - sw.t0 - sw.end) / SWEEP.settle)) : 1;
+      ctx.save();
+      if (sw && done && !sw.still) {                   // the numbers give a small bounce as the light goes out
+        const z = 1 - .2 * Math.sin(done * Math.PI), cx = axis ? a + s / 2 : gx / 2, cy = axis ? gy / 2 : a + s / 2;
+        ctx.translate(cx, cy); ctx.scale(z, z); ctx.translate(-cx, -cy);
+      }
       ctx.beginPath();
       if (axis) ctx.roundRect(a + pad, 1, s - pad * 2, gy - 5, Math.min(6, s / 4)); else ctx.roundRect(1, a + pad, gx - 5, s - pad * 2, Math.min(6, s / 4));
       ctx.fillStyle = hinted || hot ? pal.hot : st.full ? pal.page : pal.pill;
       ctx.fill();
+      if (sw) { ctx.globalAlpha = (1 - done) * .28; ctx.fillStyle = pal.accent; ctx.fill(); ctx.globalAlpha = 1; }
       ctx.lineWidth = hinted ? 2 : 1; ctx.strokeStyle = hinted ? pal.accent : pal.edge; ctx.stroke();
       const nums = clue.length ? clue : [0], w = this.widths(clue);
       if (axis) {
@@ -113,6 +149,7 @@ class Board {
           x -= w[j] + this.gap;
         }
       }
+      ctx.restore();
     };
     if (!won) {
       ctx.font = this.font(this.f);
@@ -132,16 +169,25 @@ class Board {
       if (this.focusLine) wash(this.focusLine.axis, this.focusLine.i, pal.wash);
       if (at) { wash(0, at.r, pal.wash); wash(1, at.c, pal.wash); }
     }
+    const glow = this.sweeps.length ? this.glow() : null;
     for (let i = 0; i < n * n; i++) {
-      const v = cells[i];
-      if (!v) continue;
+      const v = cells[i], g = glow && glow.get(i);
+      if (!v && !g) continue;
       const c = i % n, r = (i - c) / n, x = X(c), y = Y(r), w = X(c + 1) - x, h = Y(r + 1) - y;
       const bad = this.wrong.has(i);
+      const shine = () => {
+        if (!g || !g.k || !g.a || bad) return;
+        ctx.globalAlpha = g.a * (v === 1 ? 1 : pal.haze); ctx.fillStyle = v === 1 ? pal.glow : pal.accent;
+        ctx.fillRect(x + w * (1 - g.k) / 2, y + h * (1 - g.k) / 2, w * g.k, h * g.k); ctx.globalAlpha = 1;
+      };
+      if (v !== 1) shine();
+      if (!v || g && g.wait) continue;
       if (v === 1) {
         ctx.fillStyle = bad ? pal.bad : pal.fill;
         const k = won ? Math.max(0, Math.min(1, this.pop * 2.2 - (r + c) / (2 * n) * 1.2)) : 1;
         if (k === 1) ctx.fillRect(x, y, w, h);
         else ctx.fillRect(x + w * (1 - k) / 2, y + h * (1 - k) / 2, w * k, h * k);
+        shine();
       } else if (!won) {
         const p = s * .3;
         ctx.strokeStyle = bad ? pal.bad : pal.cross; ctx.lineWidth = Math.max(1.4, s * .08); ctx.lineCap = "round";
@@ -318,7 +364,7 @@ class Board {
   }
 
   win(done) {
-    this.locked = "won"; this.zoom = 1; this.clearMarks(); this.wrong.clear(); this.cursor = this.hover = null;
+    this.locked = "won"; this.zoom = 1; this.sweeps = []; this.clearMarks(); this.wrong.clear(); this.cursor = this.hover = null;
     this.layout();
     const t0 = performance.now(), ms = matchMedia("(prefers-reduced-motion:reduce)").matches ? 1 : 900;
     const step = t => {
