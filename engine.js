@@ -129,7 +129,7 @@
   }
 
   // Which numbers of a clue can be greyed out. This only reads the player's marks, never what would be correct:
-  // walking in from each end, a run counts once crosses (or the edge) close it off with no blank squares before it.
+  // walking in from each end, a run counts when it has the right length and no blank squares come before it.
   function doneClues(clue, line) {
     const k = clue.length, done = clue.map(() => false);
     const walk = (cell, want, mark) => {
@@ -137,11 +137,11 @@
       for (let p = 0; p <= line.length; p++) {
         const v = p < line.length ? cell(p) : 2;
         if (v === 1) { run++; continue; }
-        if (v === 0) return;                           // a blank: this run and everything past it is still open
         if (run) {
           if (j >= k || want(j) !== run) return;
           mark(j++); run = 0;
         }
+        if (v === 0) return;                           // a blank: everything past it is still open
       }
     };
     walk(p => line[p], j => clue[j], j => done[j] = true);
