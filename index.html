@@ -28,10 +28,7 @@
   <div class="tools">
     <button class="tool" data-a="undo" id="b-undo" aria-label="Undo"><svg><use href="#i-undo"/></svg></button>
     <button class="tool" data-a="redo" id="b-redo" aria-label="Redo"><svg><use href="#i-redo"/></svg></button>
-    <div class="switch" id="b-tool" role="radiogroup" aria-label="Drawing tool">
-      <button role="radio" data-a="tool:2" aria-label="Cross out"><svg><use href="#i-x"/></svg></button>
-      <button role="radio" data-a="tool:1" aria-label="Fill"><i></i></button>
-    </div>
+    <button class="switch" data-a="tool" id="b-tool"><span><svg><use href="#i-x"/></svg></span><span><i></i></span></button>
     <button class="tool" data-a="check" id="b-check" aria-label="Check for mistakes"><svg><use href="#i-check"/></svg></button>
     <button class="tool" data-a="hint" id="b-hint" aria-label="Hint"><svg><use href="#i-bulb"/></svg></button>
   </div>
@@ -68,7 +65,7 @@
 <script src="retired.js"></script>
 <script src="store.js"></script>
 <script src="board.js"></script>
-<script>window.BUILD = "6a9dba26be00";</script>
+<script>window.BUILD = "e780e98bded0";</script>
 <script src="offline.js"></script>
 <script src="app.js"></script>
 </body>

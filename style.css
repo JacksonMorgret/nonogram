@@ -123,10 +123,10 @@ canvas[data-p]{image-rendering:pixelated}
 .switch{height:64px;border-radius:32px;background:var(--ctl);display:flex;position:relative}
 .switch::before{content:"";position:absolute;width:64px;height:64px;border-radius:50%;background:var(--card2);box-shadow:0 3px 12px var(--shadow);transition:transform .15s}
 .switch.fill::before{transform:translateX(64px)}
-.switch button{width:64px;height:64px;display:grid;place-items:center;position:relative;color:var(--mute)}
-.switch button[aria-checked=true]{color:var(--fill)}
+.switch span{width:64px;height:64px;display:grid;place-items:center;position:relative;color:var(--mute)}
+.switch:not(.fill) span:first-child,.switch.fill span:last-child{color:var(--fill)}
 .switch i{width:26px;height:26px;border-radius:2px;background:currentColor}
-.switch svg{width:30px;height:30px;stroke-width:2.6}
+.switch svg{width:24px;height:24px;overflow:visible;transform:scale(1.25);stroke-width:2.6}
 
 /* sheets */
 #veil{position:fixed;inset:0;background:#0009;z-index:5}

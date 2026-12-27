@@ -166,7 +166,7 @@ function startClock() {
 function setTool(t) {
   board.tool = t;
   $("b-tool").classList.toggle("fill", t === 1);
-  for (const b of $("b-tool").children) b.setAttribute("aria-checked", b.dataset.a === "tool:" + t);
+  $("b-tool").setAttribute("aria-label", t === 1 ? "Filling squares. Press to switch to X's" : "Placing X's. Press to switch to filling");
 }
 let noteAction = null, zoomTip = false;
 function note(text, label, action) {
@@ -554,7 +554,7 @@ const ACT = {
   filter: f => { filter = f; show("collection"); },
   undo: () => G && !G.over && step("undo", "redo", true), redo: () => G && !G.over && step("redo", "undo", false),
   zoom: () => { if (!G || G.over) return; const big = board.zoom <= 1; board.setZoom(big ? 1.7 : 1); if (big && !zoomTip) { zoomTip = true; note("Move the board with two fingers. Pinch to zoom in or out."); } },
-  tool: t => setTool(+t), hint, check, note: () => noteAction && noteAction(),
+  tool: () => setTool(3 - board.tool), hint, check, note: () => noteAction && noteAction(),
   "to-classic": () => { G.mode = "classic"; G.lives = 3; closeSheet(); applyMode(); note("Carrying on in Classic."); keep(); },
 };
 // Restarting keeps the same puzzle, even in a difficulty where "New" would skip it.
