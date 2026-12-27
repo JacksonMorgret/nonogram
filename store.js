@@ -4,12 +4,29 @@
 const SAVE_KEY = "nonogram.save.v1";
 const blankSave = () => ({
   v: 1, reset: 0, level: 1,          // level = the first one not finished yet
+  path: 2, old: 0,                   // which level path this save follows, and how many levels were finished on the first one
   set: { at: 0, look: "auto", theme: "classic", mode: "classic", autoX: true, timer: true, zoom: true, sound: false, buzz: true },
   done: {},                          // puzzle id -> {t: best seconds, n: times finished, at: first finished, h: hints on best run}
   games: {},                         // slot -> unfinished game, or {gone: 1} once finished
   days: {},                          // "2026-12-27" -> 1 when that daily is finished
   next: { easy: 0, medium: 0, hard: 0, expert: 0 },
 });
+
+// Saves from before every puzzle became 5, 10, 15 or 20 wide: keep the level number and remember which levels were
+// finished on the old path. A puzzle that was started can still be finished; one with nothing filled in is dropped.
+function upgradeSave(x) {
+  if (!x || x.path === 2) return x;
+  const s = JSON.parse(JSON.stringify(x)), g = s.games = s.games || {}, begun = k => g[k] && !g[k].gone && /1/.test(g[k].c);
+  s.level = s.level || 1;
+  for (const k of ["level:" + s.level, "easy", "medium", "hard", "expert"]) if (g[k] && !g[k].gone && !begun(k)) delete g[k];
+  s.old = s.level - (begun("level:" + s.level) ? 0 : 1);
+  const { easy, medium } = g;                         // Easy used to be 10 x 10, which is Medium now
+  delete g.easy; delete g.medium;
+  if (easy) g.medium = easy;
+  if (medium) g.easy = medium;
+  s.next = {}; s.path = 2;
+  return s;
+}
 
 const Store = {
   data: blankSave(), cloud: null, status: "local", onchange: null, _timer: 0,
@@ -23,6 +40,7 @@ const Store = {
 
   // Combine two saves without losing anything finished on either.
   merge(a, b) {
+    a = upgradeSave(a); b = upgradeSave(b);
     if ((a.reset || 0) !== (b.reset || 0)) {
       const win = (a.reset || 0) > (b.reset || 0) ? a : b;
       return Object.assign(blankSave(), JSON.parse(JSON.stringify(win)));
@@ -30,6 +48,7 @@ const Store = {
     const m = blankSave();
     m.reset = a.reset || 0;
     m.level = Math.max(a.level || 1, b.level || 1);
+    m.old = Math.max(a.old || 0, b.old || 0);
     const sa = a.set || {}, sb = b.set || {};
     Object.assign(m.set, (sa.at || 0) > (sb.at || 0) ? sa : sb);
     for (const s of [a.done || {}, b.done || {}]) for (const id in s) {
@@ -92,6 +111,7 @@ const Store = {
     const out = blankSave(), num = v => Number.isFinite(+v) ? Math.max(0, +v) : 0, key = k => /^[\w:~-]{1,80}$/.test(k);
     const each = (o, f) => { for (const k of Object.keys(o || {})) if (key(k) && o[k]) f(k, o[k]); };
     out.reset = num(x.reset); out.level = Math.max(1, Math.floor(num(x.level)));
+    out.path = x.path === 2 ? 2 : 1; out.old = Math.floor(num(x.old));
     const s = x.set || {};
     for (const k in out.set) if (typeof s[k] === typeof out.set[k] && (typeof s[k] !== "string" || key(s[k]))) out.set[k] = s[k];
     each(x.done, (k, d) => out.done[k] = { t: num(d.t) || 1, n: num(d.n) || 1, at: num(d.at), h: num(d.h) });
@@ -101,7 +121,7 @@ const Store = {
     });
     each(x.days, k => { if (/^\d{4}-\d\d-\d\d$/.test(k)) out.days[k] = 1; });
     for (const d in out.next) out.next[d] = Math.floor(num((x.next || {})[d]));
-    return out;
+    return upgradeSave(out);
   },
 
   async connect() {

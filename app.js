@@ -22,13 +22,25 @@ function puzzle(id) {
   cache.set(id, out);
   return out;
 }
-const DIFF = { easy: ["Easy", 10], medium: ["Medium", 12], hard: ["Hard", 15], expert: ["Expert", 20] };
+const DIFF = { easy: ["Easy", 5], medium: ["Medium", 10], hard: ["Hard", 15], expert: ["Expert", 20] };
 const pickFrom = (pool, k) => { const L = pool.length; k = ((k % (2 * L)) + 2 * L) % (2 * L); return k < L ? pool[k] : pool[k - L] + "~m"; };
 
 const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const dayFrom = k => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
 const dayNo = k => { const [y, m, d] = k.split("-").map(Number); return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2026, 0, 1)) / 864e5); };
-const dailyId = k => pickFrom(POOLS.daily, dayNo(k));
+const dailyId = k => pickFrom(k > OLD_DAILY_UNTIL ? POOLS.daily : OLD_DAILY, dayNo(k));
+// Levels finished before the path changed keep the picture that was solved there.
+const levelId = l => (l <= S().old ? OLD_LEVELS : POOLS.levels)[l - 1];
+// Where a difficulty is up to: the next puzzle not finished yet, or simply the next one once all are done.
+function nextIn(kind) {
+  const pool = POOLS[kind], from = S().next[kind];
+  for (let k = from; k < from + 2 * pool.length; k++) if (!S().done[pickFrom(pool, k)]) return k;
+  return from;
+}
+function passBy(kind, id) {
+  const pool = POOLS[kind], from = S().next[kind];
+  for (let k = from; k < from + 2 * pool.length; k++) if (pickFrom(pool, k) === id) { S().next[kind] = k + 1; return; }
+}
 
 // ---- themes: a = accent, f = filled squares, t = tint; the second set is for dark mode
 const THEMES = {
@@ -109,16 +121,16 @@ const board = new Board($("board"), $("stage"), {
 
 function slotInfo(slot) {
   const [kind, arg] = slot.split(":");
-  if (kind === "level") return { title: `Level ${arg}`, id: POOLS.levels[arg - 1] };
+  if (kind === "level") return { title: `Level ${arg}`, id: levelId(+arg) };
   if (kind === "daily") return { title: dayFrom(arg).toLocaleDateString("en-US", { month: "long", day: "numeric" }), id: dailyId(arg) };
   if (kind === "again") { const flip = arg.endsWith("~m"), id = flip ? arg.slice(0, -2) : arg; return { title: "Replay", id: (REPLACED[id] || id) + (flip ? "~m" : "") }; }
-  return { title: DIFF[kind][0], id: pickFrom(POOLS[kind], S().next[kind]) };
+  return { title: DIFF[kind][0], id: pickFrom(POOLS[kind], nextIn(kind)) };
 }
 const saved = slot => { const g = S().games[slot]; return g && !g.gone && puzzle(g.id) && g.c.length === puzzle(g.id).n ** 2 ? g : null; };
 
 function play(slot, fresh) {
   if (fresh) {
-    if (DIFF[slot] && saved(slot)) S().next[slot]++;    // skipping a puzzle moves on to another
+    if (DIFF[slot] && saved(slot)) passBy(slot, saved(slot).id);    // skipping a puzzle moves on to another
     delete S().games[slot];
   }
   const g = saved(slot), id = g ? g.id : slotInfo(slot).id, p = puzzle(id), mode = g ? g.m : S().set.mode;
@@ -233,7 +245,7 @@ function finish() {
   d.games[G.slot] = { gone: 1, at: Date.now() };
   if (kind === "level" && +arg === d.level) d.level++;
   if (kind === "daily") d.days[arg] = 1;
-  if (DIFF[kind]) d.next[kind]++;
+  if (DIFF[kind]) passBy(kind, G.id);
   Store.save();
   const g = G;
   board.win(() => {
@@ -242,7 +254,7 @@ function finish() {
       : DIFF[kind] ? [`play:${kind}`, `Next ${DIFF[kind][0].toLowerCase()} puzzle`] : ["leave", kind === "daily" ? "Back to the calendar" : "Back to collection"];
     openSheet(`<canvas id="won"></canvas><h2>${g.p.name}</h2>
       <p>${clock(t)}${was ? (best ? ", a new best time" : `, best is ${clock(was.t)}`) : ""}${g.hints ? ` with ${plural(g.hints, "hint")}` : ", no hints"}</p>
-      ${kind === "level" && +arg === POOLS.levels.length ? "<p>You finished all ${POOLS.levels.length} levels.</p>" : ""}
+      ${kind === "level" && +arg === POOLS.levels.length ? `<p>You finished all ${POOLS.levels.length} levels.</p>` : ""}
       <button class="big main" data-a="${next[0]}">${next[1]}</button>${next[0] === "home" || next[0] === "leave" ? "" : `<button class="quiet" data-a="leave">Done for now</button>`}`, false);
     paint($("won"), g.id);
   });
@@ -353,7 +365,7 @@ const SCREENS = {
     const lv = S().level, max = POOLS.levels.length, all = lv > max, now = Math.min(lv, max), cont = latest();
     const last = Object.entries(S().done).filter(([id]) => puzzle(id)).sort((a, b) => b[1].at - a[1].at)[0];
     const first = Math.max(1, Math.min(now - 1, max - 3)), trail = [0, 1, 2, 3].map(i => first + i);
-    const n = puzzle(POOLS.levels[now - 1]).n, lvSlot = "level:" + now;
+    const n = puzzle((saved("level:" + now) || { id: levelId(now) }).id).n, lvSlot = "level:" + now;
     return `<header class="bar"><button class="icon" data-a="flip" aria-label="${isDark() ? "Switch to light mode" : "Switch to dark mode"}">${icon(isDark() ? "sun" : "moon")}</button><span class="space"></span><button class="icon" data-a="stats" aria-label="Your stats">${icon("cup")}</button><button class="icon" data-a="settings" aria-label="Settings">${icon("gear")}</button></header>
     <div class="scroll"><div class="home">
       <div class="hero"><canvas id="hero"></canvas>${last ? `<p>Last solved: ${puzzle(last[0]).name}</p>` : ""}</div>
@@ -368,7 +380,7 @@ const SCREENS = {
   },
   levels() {
     const lv = S().level, by = new Map();
-    POOLS.levels.forEach((id, i) => { const n = puzzle(id).n; by.has(n) || by.set(n, []); by.get(n).push([i + 1, id]); });
+    POOLS.levels.forEach((id, i) => { const n = puzzle(id).n; by.has(n) || by.set(n, []); by.get(n).push([i + 1, levelId(i + 1)]); });
     return bar("Levels", "home") + `<div class="scroll">${[...by].map(([n, list]) => `<h2 class="sec">${n} × ${n}<span>${list.filter(([l]) => l < lv).length} of ${list.length}</span></h2><div class="levels">${list.map(([l, id]) =>
       l < lv ? `<button data-a="detail:${id}:level:${l}" aria-label="Level ${l}, ${puzzle(id).name}, finished"><canvas data-p="${id}"></canvas></button>`
       : l === lv ? `<button class="now" data-a="play:level:${l}" aria-label="Play level ${l}">${l}</button>` : `<button disabled aria-label="Level ${l}, locked">${l}</button>`).join("")}</div>`).join("")}</div>`;
@@ -413,7 +425,7 @@ const SCREENS = {
       <div class="group"><button class="row" data-a="touch"><span>Touch check</span>${icon("next")}</button></div>
       <p class="tip">If presses land in the wrong place, this shows where your phone feels them.</p>
       <div class="group"><button class="row warn" data-a="ask-reset"><span>Reset progress</span></button></div>
-      <p class="tip">No ads. Pictures adapted from Fluent UI Emoji (Microsoft) and Phosphor Icons, both MIT licensed.</p></div>`;
+      <p class="tip">No ads. Pictures adapted from game-icons.net (Lorc, Delapouite and contributors, CC BY 3.0), Fluent UI Emoji (Microsoft), Phosphor, Tabler, IconPark and Material Design Icons.</p></div>`;
   },
   touch() {
     return bar("Touch check", "settings-again", "settings-back") + `<div class="scroll"><p class="tip">Press the middle of each circle. A red dot shows where the phone felt your finger.</p>
@@ -501,7 +513,7 @@ const ACT = {
   daily: () => { month = selected = null; show("daily"); },
   play: (...a) => play(a.join(":")), fresh: (...a) => play(a.join(":"), true),
   leave, close: closeSheet,
-  pick: () => openSheet(`<h2>Pick a difficulty</h2><div class="pick">${Object.entries(DIFF).map(([k, [t, n]]) => `<div><button data-a="play:${k}">${t}<small>${n} × ${n}${saved(k) ? ", in progress" : ""}</small></button>${saved(k) ? `<button class="new" data-a="fresh:${k}" aria-label="New ${t} puzzle">New</button>` : ""}</div>`).join("")}</div><button class="quiet" data-a="close">Cancel</button>`),
+  pick: () => openSheet(`<h2>Pick a difficulty</h2><div class="pick">${Object.entries(DIFF).map(([k, [t, n]]) => `<div><button data-a="play:${k}">${t}<small>${saved(k) ? `${puzzle(saved(k).id).n} × ${puzzle(saved(k).id).n}, in progress` : `${n} × ${n}`}</small></button>${saved(k) ? `<button class="new" data-a="fresh:${k}" aria-label="New ${t} puzzle">New</button>` : ""}</div>`).join("")}</div><button class="quiet" data-a="close">Cancel</button>`),
   detail: (id, ...slot) => {
     const r = S().done[id];
     const p = puzzle(id);
