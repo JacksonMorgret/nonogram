@@ -255,6 +255,7 @@ function step(from, to, back) {
   board.clearMarks(); note(""); after();
 }
 
+const NEXT_AFTER = 2000;   // how long a finished picture stays up before the next puzzle opens (ms)
 function finish() {
   G.over = true; note(""); sound("win");
   const d = S(), t = Math.max(1, Math.round(G.t)), was = d.done[G.id], [kind, arg] = G.slot.split(":");
@@ -266,16 +267,27 @@ function finish() {
   if (DIFF[kind]) passBy(kind, G.id);
   Store.save();
   const g = G;
-  board.win(() => {
-    if (G !== g) return;
+  let timer = 0;
+  // Runs once the picture is drawn, and again on the way back if Settings was opened meanwhile.
+  const wrapUp = () => {
+    clearTimeout(timer);
+    if (G !== g || game.hidden) return;
     const next = kind === "level" ? (+arg < POOLS.levels.length ? [`play:level:${+arg + 1}`, `Level ${+arg + 1}`] : ["home", "Back to home"])
       : DIFF[kind] ? [`play:${kind}`, `Next ${DIFF[kind][0].toLowerCase()} puzzle`] : ["leave", kind === "daily" ? "Back to the calendar" : "Back to collection"];
+    if (S().set.autoNext && next[0].startsWith("play:")) {      // show the picture for a moment, then carry on
+      const go = () => { if (G === g && !game.hidden) play(next[0].slice(5)); };
+      note(`${g.p.name}, ${clock(t)}${was && best ? ", a new best time" : ""}`, "Next", go);
+      timer = setTimeout(go, NEXT_AFTER);
+      return;
+    }
+    note("");
     openSheet(`<canvas id="won"></canvas><h2>${g.p.name}</h2>
       <p>${clock(t)}${was ? (best ? ", a new best time" : `, best is ${clock(was.t)}`) : ""}${g.hints ? ` with ${plural(g.hints, "hint")}` : ", no hints"}</p>
       ${kind === "level" && +arg === POOLS.levels.length ? `<p>You finished all ${POOLS.levels.length} levels.</p>` : ""}
       <button class="big main" data-a="${next[0]}">${next[1]}</button>${next[0] === "home" || next[0] === "leave" ? "" : `<button class="quiet" data-a="leave">Done for now</button>`}`, false);
     paint($("won"), g.id);
-  });
+  };
+  board.win(() => { g.wrapUp = wrapUp; wrapUp(); });
 }
 function outOfLives() {
   openSheet(`<h2>Out of lives</h2><p>Start this puzzle over, or keep your progress and carry on without lives.</p>
@@ -436,7 +448,8 @@ const SCREENS = {
       <div class="group"><button class="row" role="switch" aria-checked="${s.look === "auto"}" data-a="match"><span>Match my phone's light or dark mode</span><i class="tog"></i></button>
       ${s.look === "auto" ? "" : `<div class="seg" role="radiogroup" aria-label="Appearance">${[["light", "Light"], ["dark", "Dark"]].map(([k, t]) => `<button role="radio" aria-checked="${s.look === k}" data-a="look:${k}">${t}</button>`).join("")}</div>`}
       <div class="themes" role="radiogroup" aria-label="Theme">${Object.keys(THEMES).map(k => { const c = colours(k, isDark()); return `<button role="radio" aria-checked="${s.theme === k}" data-a="theme:${k}"><i><u style="background:${c.pill}"></u><u style="background:${c.fill}"></u><u style="background:${c.accent}"></u><u style="background:${c.cell}"></u></i>${THEMES[k][0]}</button>`; }).join("")}</div></div>
-      <div class="group"><button class="row" data-a="mode"><span>Game mode</span><small>${s.mode === "classic" ? "Classic" : "Standard"}</small>${icon("next")}</button>${tog("autoX", "Auto-crosses")}${tog("zoom", "Pinch to zoom")}${tog("timer", "Show timer")}</div>
+      <div class="group"><button class="row" data-a="mode"><span>Game mode</span><small>${s.mode === "classic" ? "Classic" : "Standard"}</small>${icon("next")}</button>${tog("autoNext", "Auto-continue")}${tog("autoX", "Auto-crosses")}${tog("zoom", "Pinch to zoom")}${tog("timer", "Show timer")}</div>
+      <p class="tip">Auto-continue opens the next puzzle when you finish a level, or another of the same difficulty when you picked one.</p>
       <p class="tip">Auto-crosses adds the X's once a row or column has all its numbers in order, even if they turn out to be in the wrong spots.</p>
       <div class="group">${tog("sound", "Sounds")}${navigator.vibrate ? tog("buzz", "Vibration") : ""}</div>
       <div class="group"><div class="row"><span>Backup</span><small>${Store.status === "synced" ? "On" : "This device only"}</small></div><button class="row" data-a="transfer"><span>Move or back up progress</span>${icon("next")}</button></div>
@@ -549,7 +562,7 @@ const ACT = {
   settings: () => { if (G) keep(); settingsFrom = G ? "game" : screen; show("settings"); },
   "settings-again": () => show("settings"), touch: () => show("touch"),
   "settings-back": () => {
-    if (settingsFrom === "game" && G) { page.hidden = true; game.hidden = false; screen = "game"; applyZoom(); board.layout(); hud(); } else show(SCREENS[settingsFrom] ? settingsFrom : "home");
+    if (settingsFrom === "game" && G) { page.hidden = true; game.hidden = false; screen = "game"; applyZoom(); board.layout(); hud(); if (G.wrapUp) G.wrapUp(); } else show(SCREENS[settingsFrom] ? settingsFrom : "home");
   },
   set: k => { setOption(k, !S().set[k]); if (k === "sound") sound("fill"); show("settings", true); },
   match: () => { setOption("look", S().set.look === "auto" ? (isDark() ? "dark" : "light") : "auto"); applyTheme(); show("settings", true); },

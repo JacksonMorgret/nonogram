@@ -5,7 +5,7 @@ const SAVE_KEY = "nonogram.save.v1";
 const blankSave = () => ({
   v: 1, reset: 0, level: 1,          // level = the first one not finished yet
   path: 2, old: 0,                   // which level path this save follows, and how many levels were finished on the first one
-  set: { at: 0, look: "auto", theme: "classic", mode: "classic", autoX: true, timer: true, zoom: true, sound: false, buzz: true },
+  set: { at: 0, look: "auto", theme: "classic", mode: "classic", autoX: true, autoNext: true, timer: true, zoom: true, sound: false, buzz: true },
   done: {},                          // puzzle id -> {t: best seconds, n: times finished, at: first finished, h: hints on best run}
   games: {},                         // slot -> unfinished game, or {gone: 1} once finished
   days: {},                          // "2026-12-27" -> 1 when that daily is finished
@@ -43,7 +43,9 @@ const Store = {
     a = upgradeSave(a); b = upgradeSave(b);
     if ((a.reset || 0) !== (b.reset || 0)) {
       const win = (a.reset || 0) > (b.reset || 0) ? a : b;
-      return Object.assign(blankSave(), JSON.parse(JSON.stringify(win)));
+      const m = Object.assign(blankSave(), JSON.parse(JSON.stringify(win)));
+      m.set = Object.assign(blankSave().set, m.set);   // a setting added since that save keeps its default
+      return m;
     }
     const m = blankSave();
     m.reset = a.reset || 0;

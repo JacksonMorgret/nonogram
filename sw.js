@@ -1,5 +1,5 @@
 // Keeps a full copy of the game on the device so it opens without a connection.
-const NAME = "nonogram-99a219bccf27", FILES = ["app.js", "board.js", "engine.js", "figtree.woff2", "icon-180.png", "icon-192.png", "icon-512.png", "index.html", "manifest.webmanifest", "offline.js", "puzzles.js", "retired.js", "store.js", "style.css", "version.txt"];
+const NAME = "nonogram-3454b7d84a35", FILES = ["app.js", "board.js", "engine.js", "figtree.woff2", "icon-180.png", "icon-192.png", "icon-512.png", "index.html", "manifest.webmanifest", "offline.js", "puzzles.js", "retired.js", "store.js", "style.css", "version.txt"];
 self.addEventListener("install", e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" }))))));
 self.addEventListener("activate", e => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (k.startsWith("nonogram-") && k !== NAME) await caches.delete(k);
